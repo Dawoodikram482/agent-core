@@ -4,11 +4,13 @@ Every provider speaks the OpenAI-compatible chat completions API. A provider is 
 only when its API key is set, so a service with just a Groq key simply runs on Groq.
 """
 
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import NoDecode
 
+from agent_core.llm.cost import ModelPrice
 from agent_core.settings import AgentSettings
 
 KNOWN_PROVIDERS = ("groq", "gemini", "openrouter")
@@ -45,6 +47,14 @@ class LLMSettings(AgentSettings):
     llm_backoff_base_seconds: float = Field(default=0.5, ge=0)
     llm_backoff_max_seconds: float = Field(default=8.0, ge=0)
 
+    llm_cache: Literal["auto", "on", "off"] = "auto"
+    """Response cache: ``auto`` turns it on only when ``ENVIRONMENT=development``."""
+    llm_cache_dir: Path = Path(".cache/llm")
+    llm_prices: dict[str, ModelPrice] = Field(default_factory=dict)
+    """US dollars per million tokens by model name, as JSON; models not listed cost 0."""
+    llm_trace_content: bool = True
+    """Send messages and replies to Langfuse with each generation (usage and cost always)."""
+
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-120b"
     groq_base_url: HttpUrl = HttpUrl("https://api.groq.com/openai/v1")
@@ -76,6 +86,13 @@ class LLMSettings(AgentSettings):
                 raise ValueError(msg)
             return names
         return value
+
+    @property
+    def cache_enabled(self) -> bool:
+        """Whether the response cache is used, after resolving ``auto``."""
+        if self.llm_cache == "auto":
+            return self.environment == "development"
+        return self.llm_cache == "on"
 
     def provider_configs(self) -> list[ProviderConfig]:
         """Providers in fallback order, skipping any whose API key is not set."""

@@ -46,6 +46,9 @@ class ChatResult(BaseModel):
         latency_ms: Time for the successful request, in milliseconds.
         attempts: Requests made across all providers before this answer, including it.
         finish_reason: Why generation stopped (``stop``, ``length``...), if reported.
+        cached: True when the answer came from the response cache (no request was sent).
+        cost_usd: Estimated cost of the call in US dollars, from ``LLM_PRICES``; 0 for free
+            tiers and for cached answers.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -57,6 +60,8 @@ class ChatResult(BaseModel):
     latency_ms: float = Field(ge=0)
     attempts: int = Field(ge=1)
     finish_reason: str | None = None
+    cached: bool = False
+    cost_usd: float = Field(default=0.0, ge=0)
 
 
 class JsonChatResult[T: BaseModel](BaseModel):

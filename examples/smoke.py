@@ -14,7 +14,7 @@ import sys
 
 from pydantic import BaseModel
 
-from agent_core import configure_logging, load_settings
+from agent_core import configure_logging, configure_tracing, load_settings
 from agent_core.llm import LLMError, LLMGateway, LLMSettings
 
 
@@ -56,16 +56,25 @@ async def main() -> int:
     print(f"Providers with keys, in fallback order: {', '.join(names)}")
     results = [await check_provider(settings, name) for name in names]
 
+    # With LANGFUSE_* keys set, this call also appears in Langfuse as a generation.
+    tracing = configure_tracing(settings)
     print("Structured reply through the fallback chain:")
-    async with LLMGateway.from_settings(settings) as llm:
+    async with LLMGateway.from_settings(settings, tracing=tracing) as llm:
         try:
             reply = await llm.chat_json(
-                [{"role": "user", "content": "The capital of the Netherlands?"}], Answer
+                [{"role": "user", "content": "The capital of the Netherlands?"}],
+                Answer,
+                use_cache=False,  # a smoke test must reach the real providers
+                name="smoke.chat_json",
             )
         except LLMError as exc:
             print(f"  FAIL chat_json: {exc}")
             return 1
-    print(f"  OK   {reply.result.provider}: {reply.data.model_dump()}")
+    tracing.shutdown()
+    print(
+        f"  OK   {reply.result.provider}: {reply.data.model_dump()} "
+        f"cost=${reply.result.cost_usd:.6f} traced={tracing.enabled}"
+    )
     return 0 if all(results) else 1
 
 

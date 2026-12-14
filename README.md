@@ -23,10 +23,10 @@ they are configured, logged and traced the same way.
 agent-core is released as Git tags. In a service's repo:
 
 ```bash
-uv add "agent-core @ git+https://github.com/Dawoodikram482/agent-core@v0.2.1"
+uv add "agent-core @ git+https://github.com/Dawoodikram482/agent-core@v0.3.0"
 
 # with Langfuse tracing support
-uv add "agent-core[langfuse] @ git+https://github.com/Dawoodikram482/agent-core@v0.2.1"
+uv add "agent-core[langfuse] @ git+https://github.com/Dawoodikram482/agent-core@v0.3.0"
 ```
 
 ## Use it
@@ -92,9 +92,12 @@ class Winner(BaseModel):
 
 settings, tracing = bootstrap(LLMSettings)  # or your own subclass of LLMSettings
 
-async with LLMGateway.from_settings(settings) as llm:
-    result = await llm.chat([{"role": "user", "content": "Who won the 2026 Singapore GP?"}])
-    print(result.text, result.provider, result.usage.total_tokens, result.latency_ms)
+async with LLMGateway.from_settings(settings, tracing=tracing) as llm:
+    result = await llm.chat(
+        [{"role": "user", "content": "Who won the 2026 Singapore GP?"}],
+        name="strategist.answer",  # how the call is named in traces
+    )
+    print(result.text, result.provider, result.usage.total_tokens, result.cost_usd, result.cached)
 
     reply = await llm.chat_json([{"role": "user", "content": "Who won? Answer as JSON."}], Winner)
     print(reply.data.driver)  # validated Winner instance
@@ -110,6 +113,22 @@ How failures are handled:
 | Empty answer cut off by `max_tokens` (a reasoning model spent the limit thinking) | Raises `OutputTruncatedError`: no retry, no fallback; raise `max_tokens` or leave it unset |
 | Every provider failed | Raises `AllProvidersFailedError`, listing what happened at each |
 | `chat_json` reply does not match the schema | Shows the model the errors and asks once more, then raises `InvalidJSONResponseError` |
+
+### Response cache, cost and traces
+
+- **Response cache:** in development, a reply is stored on disk (`LLM_CACHE_DIR`) under a key
+  made of the provider, model, messages and every parameter, and the same request is then
+  answered from disk without spending quota. `result.cached` says which answers came from
+  the cache. `LLM_CACHE=on|off|auto` (auto: on only when `ENVIRONMENT=development`); pass
+  `use_cache=False` to skip it for one call. Delete the folder to start over.
+- **Cost:** every result carries `cost_usd`, estimated from `LLM_PRICES` (US dollars per
+  million tokens, by model). Models without a price cost 0, which is right for free tiers.
+- **Traces:** with Langfuse keys set, pass `tracing` to `from_settings` and every answered call,
+  cached or not, is recorded in Langfuse as a generation with model, token usage, cost, the
+  call's `name`, provider, latency and correlation id. `LLM_TRACE_CONTENT=false` leaves the
+  messages and reply out. A tracing failure is logged and never breaks the call.
+- **Logs:** each call logs `llm call succeeded` with tokens, cost, `cached` and latency, plus
+  `llm cache hit` or `llm cache miss` when the cache is on.
 
 Each provider has a concurrency cap (`GROQ_MAX_CONCURRENCY` and so on), so a burst of calls
 stays within its free tier. Check your keys and model names against the real providers with
@@ -143,6 +162,10 @@ LLM gateway settings (`LLMSettings`):
 | `LLM_TIMEOUT_SECONDS` | `30` | Timeout per request |
 | `LLM_MAX_ATTEMPTS` | `3` | Requests per provider before falling back |
 | `LLM_BACKOFF_BASE_SECONDS` / `LLM_BACKOFF_MAX_SECONDS` | `0.5` / `8` | Backoff range between retries |
+| `LLM_CACHE` | `auto` | Response cache: `on`, `off`, or `auto` (on only in development) |
+| `LLM_CACHE_DIR` | `.cache/llm` | Where cached replies are stored |
+| `LLM_PRICES` | `{}` | JSON prices per million tokens, e.g. `{"gemini-2.5-flash": {"input": 0.3, "output": 2.5}}` |
+| `LLM_TRACE_CONTENT` | `true` | Send messages and replies to Langfuse with each generation |
 
 Environment variables win over `.env`. Names are case-insensitive.
 
@@ -194,6 +217,9 @@ src/agent_core/
     ├── gateway.py           LLMGateway, RetryPolicy: fallback, retries, chat_json
     ├── settings.py          LLMSettings, ProviderConfig
     ├── models.py            ChatMessage, ChatResult, TokenUsage, JsonChatResult
+    ├── cache.py             ResponseCache: replies on disk, keyed by the whole request
+    ├── cost.py              ModelPrice, estimate_cost
+    ├── recording.py         LangfuseRecorder: every call as a Langfuse generation
     └── errors.py            LLMRequestError, OutputTruncatedError, ...
 examples/smoke.py            manual check against the real providers
 tests/                       one test module per source module
@@ -207,6 +233,7 @@ docs/adr/                    architecture decision records
 - [ADR 3: agent-core is a library, not a service](docs/adr/0003-agent-core-is-a-library.md)
 - [ADR 4: Settings, logging and tracing stack](docs/adr/0004-settings-logging-and-tracing.md)
 - [ADR 5: LLM gateway with provider fallback](docs/adr/0005-llm-gateway.md)
+- [ADR 6: Response cache, cost estimates and Langfuse generations](docs/adr/0006-llm-cache-cost-and-generations.md)
 
 ## License
 

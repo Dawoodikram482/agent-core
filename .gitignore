@@ -33,3 +33,6 @@ htmlcov/
 *.swp
 .DS_Store
 Thumbs.db
+
+# LLM response cache (LLM_CACHE_DIR)
+.cache/

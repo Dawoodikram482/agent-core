@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- Response cache (PW-8): replies stored on disk under a key of provider, model and the whole
+  request; on by default only in development (`LLM_CACHE`, `LLM_CACHE_DIR`); `use_cache=False`
+  skips it per call. Hits and misses are logged.
+- Cost estimates: `ChatResult.cost_usd` from `LLM_PRICES` (free tiers cost 0).
+- Langfuse generations: `LLMGateway.from_settings(settings, tracing=...)` records every
+  answered call with model, token usage, cost, name, provider, cache flag, latency and
+  correlation id; `LLM_TRACE_CONTENT` controls whether messages are included.
+- `chat(..., name=...)` names a call in traces and logs; `ChatResult.cached`.
+- ADR 6.
+
+### Changed
+
+- `examples/smoke.py` records its structured call in Langfuse when keys are set and always
+  bypasses the cache.
+
 ## [0.2.1] - 2026-10-12
 
 ### Fixed

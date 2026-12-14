@@ -24,7 +24,7 @@ import json
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Self
@@ -32,6 +32,8 @@ from typing import Any, Self
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from agent_core.llm.cache import ResponseCache
+from agent_core.llm.cost import ModelPrice, estimate_cost, price_for
 from agent_core.llm.errors import (
     AllProvidersFailedError,
     InvalidJSONResponseError,
@@ -48,8 +50,10 @@ from agent_core.llm.models import (
     TokenUsage,
     to_messages,
 )
+from agent_core.llm.recording import GenerationRecorder, recorder_for
 from agent_core.llm.settings import LLMSettings, ProviderConfig
 from agent_core.observability.logging import get_logger
+from agent_core.observability.tracing import Tracing
 
 log = get_logger(__name__)
 
@@ -113,6 +117,9 @@ class LLMGateway:
         client: httpx.AsyncClient | None = None,
         sleep: Sleep = asyncio.sleep,
         rand: Callable[[], float] = random.random,
+        cache: ResponseCache | None = None,
+        prices: Mapping[str, ModelPrice] | None = None,
+        recorder: GenerationRecorder | None = None,
     ) -> None:
         """Create a gateway.
 
@@ -123,6 +130,9 @@ class LLMGateway:
             client: HTTP client to use (tests pass one); the gateway creates and owns one otherwise.
             sleep: Awaitable used to wait between retries (tests pass a fake).
             rand: Source of random numbers in [0, 1) for jitter.
+            cache: Response cache; None disables caching.
+            prices: Prices per model for cost estimates; models not listed cost 0.
+            recorder: Receives every answered call (e.g. Langfuse); None records nothing.
 
         Raises:
             NoProvidersConfiguredError: If ``providers`` is empty.
@@ -136,11 +146,24 @@ class LLMGateway:
         self._owns_client = client is None
         self._sleep = sleep
         self._rand = rand
+        self._cache = cache
+        self._prices = dict(prices or {})
+        self._recorder = recorder
         self._limits = {p.name: asyncio.Semaphore(p.max_concurrency) for p in providers}
 
     @classmethod
-    def from_settings(cls, settings: LLMSettings, *, client: httpx.AsyncClient | None = None) -> Self:
-        """Build a gateway from :class:`LLMSettings`."""
+    def from_settings(
+        cls,
+        settings: LLMSettings,
+        *,
+        client: httpx.AsyncClient | None = None,
+        tracing: Tracing | None = None,
+    ) -> Self:
+        """Build a gateway from :class:`LLMSettings`.
+
+        Pass the ``Tracing`` from :func:`~agent_core.bootstrap` to record every call in
+        Langfuse; the response cache follows ``LLM_CACHE`` and ``ENVIRONMENT``.
+        """
         retry = RetryPolicy(
             max_attempts=settings.llm_max_attempts,
             backoff_base_seconds=settings.llm_backoff_base_seconds,
@@ -151,6 +174,9 @@ class LLMGateway:
             retry=retry,
             timeout_seconds=settings.llm_timeout_seconds,
             client=client,
+            cache=ResponseCache(settings.llm_cache_dir) if settings.cache_enabled else None,
+            prices=settings.llm_prices,
+            recorder=recorder_for(tracing, include_content=settings.llm_trace_content),
         )
 
     @property
@@ -177,6 +203,8 @@ class LLMGateway:
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        use_cache: bool = True,
+        name: str = "llm.chat",
         **options: Any,  # noqa: ANN401 - passed through to the provider unchanged
     ) -> ChatResult:
         """Send a chat request, falling back across providers.
@@ -185,6 +213,8 @@ class LLMGateway:
             messages: The conversation, as :class:`ChatMessage` objects or role/content dicts.
             temperature: Sampling temperature; provider default when omitted.
             max_tokens: Maximum tokens to generate; provider default when omitted.
+            use_cache: False skips the response cache for this call (no read, no write).
+            name: Name of the call in traces, e.g. ``strategist.plan``.
             **options: Extra OpenAI-compatible fields (e.g. ``response_format``, ``stop``).
 
         Raises:
@@ -198,6 +228,13 @@ class LLMGateway:
         if max_tokens is not None:
             payload_base["max_tokens"] = max_tokens
         payload_base.update(options)
+
+        cache = self._cache if use_cache else None
+        if cache is not None:
+            cached = self._from_cache(cache, payload_base)
+            if cached is not None:
+                self._finish(payload_base, cached, name)
+                return cached
 
         failures: list[ProviderFailure] = []
         total_attempts = 0
@@ -219,20 +256,47 @@ class LLMGateway:
                     if attempts < self._retry.max_attempts:
                         await self._sleep(self._retry.delay(attempts, self._rand()))
                     continue
-                log.info(
-                    "llm call succeeded",
-                    provider=result.provider,
-                    model=result.model,
-                    prompt_tokens=result.usage.prompt_tokens,
-                    completion_tokens=result.usage.completion_tokens,
-                    latency_ms=round(result.latency_ms, 1),
-                    attempts=result.attempts,
-                )
+                price = price_for(self._prices, provider.model, result.model)
+                result = result.model_copy(update={"cost_usd": estimate_cost(result.usage, price)})
+                if cache is not None:
+                    cache.set(ResponseCache.key(provider.name, provider.model, payload_base), result)
+                self._finish(payload_base, result, name)
                 return result
             failures.append(ProviderFailure(provider.name, reason, attempts))
             log.warning("llm falling back", provider=provider.name, reason=reason)
 
         raise AllProvidersFailedError(failures)
+
+    def _from_cache(self, cache: ResponseCache, request: dict[str, Any]) -> ChatResult | None:
+        """A cached answer from any configured provider, in fallback order."""
+        for provider in self._providers:
+            hit = cache.get(ResponseCache.key(provider.name, provider.model, request))
+            if hit is not None:
+                log.info("llm cache hit", provider=provider.name, model=provider.model)
+                return hit.model_copy(update={"cached": True, "cost_usd": 0.0, "latency_ms": 0.0})
+        log.info("llm cache miss")
+        return None
+
+    def _finish(self, request: dict[str, Any], result: ChatResult, name: str) -> None:
+        """Log the call and hand it to the recorder; recording never breaks a call."""
+        log.info(
+            "llm call succeeded",
+            name=name,
+            provider=result.provider,
+            model=result.model,
+            prompt_tokens=result.usage.prompt_tokens,
+            completion_tokens=result.usage.completion_tokens,
+            cost_usd=result.cost_usd,
+            cached=result.cached,
+            latency_ms=round(result.latency_ms, 1),
+            attempts=result.attempts,
+        )
+        if self._recorder is None:
+            return
+        try:
+            self._recorder.record(request, result, name=name)
+        except Exception as exc:
+            log.warning("llm call not recorded", reason=f"{type(exc).__name__}: {exc}")
 
     async def chat_json[T: BaseModel](
         self,

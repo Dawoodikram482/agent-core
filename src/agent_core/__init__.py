@@ -16,8 +16,11 @@ from agent_core.observability import (
 )
 from agent_core.settings import AgentSettings, SettingsError, load_settings
 
+DISTRIBUTION = "agent-avenger-core"
+"""The name on PyPI (``pip install agent-avenger-core``); the import name is ``agent_core``."""
+
 try:
-    __version__ = version("agent-core")
+    __version__ = version(DISTRIBUTION)
 except PackageNotFoundError:  # pragma: no cover - only when running from an uninstalled checkout
     __version__ = "0.0.0"
 

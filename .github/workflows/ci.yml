@@ -42,3 +42,7 @@ jobs:
 
       - name: Tests with coverage
         run: uv run poe test
+
+  package:
+    name: Package
+    uses: ./.github/workflows/package.yml

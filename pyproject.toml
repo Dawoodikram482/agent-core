@@ -1,18 +1,35 @@
 [project]
-name = "agent-core"
-version = "0.3.0"
+name = "agent-avenger-core"
+version = "0.4.0"
 description = "Shared foundation for every agent in the Agent Avenger Project: settings, logging, tracing and the LLM gateway."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Dawoodikram482" }]
 keywords = ["python", "llm", "agents", "groq", "gemini", "pydantic", "structlog", "langfuse", "observability"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
+]
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
     "pydantic-settings>=2.15.0",
     "structlog>=26.1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Dawoodikram482/agent-core"
+Repository = "https://github.com/Dawoodikram482/agent-core"
+Issues = "https://github.com/Dawoodikram482/agent-core/issues"
+Changelog = "https://github.com/Dawoodikram482/agent-core/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 langfuse = [
@@ -35,6 +52,10 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.11.32,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The distribution is agent-avenger-core on PyPI; the import name stays agent_core.
+module-name = "agent_core"
 
 # ---------------------------------------------------------------------------
 # Tasks: uv run poe <task>   (works the same on Windows, macOS and Linux)

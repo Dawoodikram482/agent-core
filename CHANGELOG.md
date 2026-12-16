@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-16
+
+### Changed
+
+- Published on PyPI as **agent-avenger-core** (PW-13): `uv add agent-avenger-core`. The
+  import name is still `agent_core`. Services that installed `agent-core` from a Git tag
+  switch the dependency name to `agent-avenger-core`.
+- `agent_core.__version__` reads the installed `agent-avenger-core` version
+  (`agent_core.DISTRIBUTION`); before, a renamed install would have reported 0.0.0.
+
+### Added
+
+- Releases build the sdist and wheel, check them, install the wheel into an empty
+  environment, attach the files to the GitHub release and publish them to PyPI with
+  trusted publishing (no API token).
+- Every pull request runs the same package build and install check.
+- PyPI metadata: project links, classifiers, `Typing :: Typed`.
+- ADR 7.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

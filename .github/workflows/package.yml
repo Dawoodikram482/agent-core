@@ -1,0 +1,47 @@
+name: Package
+
+# Builds the sdist and wheel, checks them the way PyPI will, installs the wheel into an empty
+# environment and imports it. Called by CI on every pull request and by the release before
+# anything is published, so a broken package never reaches PyPI.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify the package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.0  # upstream has no floating major tag; Dependabot bumps it
+
+      - name: Build the sdist and wheel
+        run: uv build
+
+      - name: Check the metadata PyPI will show
+        run: uvx twine check --strict dist/*
+
+      - name: Install the wheel into an empty environment and import it
+        run: |
+          uv venv --python 3.12 /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python dist/*.whl
+          expected=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          cd /tmp && /tmp/smoke/bin/python -I -c "
+          import agent_core
+          from agent_core import AgentSettings, LLMGateway, bootstrap
+          assert agent_core.__version__ == '$expected', agent_core.__version__
+          print('agent_core', agent_core.__version__, 'imports from the wheel')
+          "
+
+      - name: Keep the built files for the publish step
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

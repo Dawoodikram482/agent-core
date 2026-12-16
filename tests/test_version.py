@@ -1,9 +1,16 @@
-"""The package exposes its installed version."""
+"""The package exposes the version it was installed with."""
 
-import re
+import tomllib
+from importlib.metadata import version
+from pathlib import Path
 
 import agent_core
 
+PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"
 
-def test_version_is_semantic() -> None:
-    assert re.fullmatch(r"\d+\.\d+\.\d+", agent_core.__version__)
+
+def test_version_is_the_installed_distribution_version() -> None:
+    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+
+    assert project["name"] == agent_core.DISTRIBUTION
+    assert agent_core.__version__ == version(agent_core.DISTRIBUTION) == project["version"]

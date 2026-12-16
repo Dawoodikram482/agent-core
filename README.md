@@ -1,6 +1,7 @@
 # agent-core
 
 [![CI](https://github.com/Dawoodikram482/agent-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Dawoodikram482/agent-core/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/agent-avenger-core)](https://pypi.org/project/agent-avenger-core/)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 ![mypy strict](https://img.shields.io/badge/mypy-strict-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
@@ -20,14 +21,17 @@ they are configured, logged and traced the same way.
 
 ## Install
 
-agent-core is released as Git tags. In a service's repo:
+agent-core is published on PyPI as **agent-avenger-core**; you import it as `agent_core`.
 
 ```bash
-uv add "agent-core @ git+https://github.com/Dawoodikram482/agent-core@v0.3.0"
+uv add agent-avenger-core            # or: pip install agent-avenger-core
 
 # with Langfuse tracing support
-uv add "agent-core[langfuse] @ git+https://github.com/Dawoodikram482/agent-core@v0.3.0"
+uv add "agent-avenger-core[langfuse]"
 ```
+
+Each release is also a Git tag (`v0.4.0`) with the wheel attached to its
+[GitHub release](https://github.com/Dawoodikram482/agent-core/releases).
 
 ## Use it
 
@@ -198,8 +202,10 @@ uv run poe check     # lint, mypy --strict and tests (fails below 80% coverage)
 ```
 
 Releases are automatic: bump `version` in `pyproject.toml` and add a matching section to
-`CHANGELOG.md` in the same pull request. Merging it tags `v<version>` and publishes the
-release notes.
+`CHANGELOG.md` in the same pull request. Merging it tags `v<version>`, publishes the release
+notes, builds and verifies the package and publishes it to PyPI through trusted publishing
+(no token stored; see [ADR 7](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0007-publish-to-pypi.md)).
+Every pull request also builds the package and installs it into an empty environment.
 
 Run `uv run poe` for all tasks.
 
@@ -222,19 +228,21 @@ src/agent_core/
     ├── recording.py         LangfuseRecorder: every call as a Langfuse generation
     └── errors.py            LLMRequestError, OutputTruncatedError, ...
 examples/smoke.py            manual check against the real providers
+.github/workflows/           ci.yml, package.yml (build and verify), release.yml (tag and publish)
 tests/                       one test module per source module
 docs/adr/                    architecture decision records
 ```
 
 ## Design decisions
 
-- [ADR 1: Record architecture decisions](docs/adr/0001-record-architecture-decisions.md)
-- [ADR 2: Use poethepoet as the task runner](docs/adr/0002-poethepoet-task-runner.md)
-- [ADR 3: agent-core is a library, not a service](docs/adr/0003-agent-core-is-a-library.md)
-- [ADR 4: Settings, logging and tracing stack](docs/adr/0004-settings-logging-and-tracing.md)
-- [ADR 5: LLM gateway with provider fallback](docs/adr/0005-llm-gateway.md)
-- [ADR 6: Response cache, cost estimates and Langfuse generations](docs/adr/0006-llm-cache-cost-and-generations.md)
+- [ADR 1: Record architecture decisions](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0001-record-architecture-decisions.md)
+- [ADR 2: Use poethepoet as the task runner](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0002-poethepoet-task-runner.md)
+- [ADR 3: agent-core is a library, not a service](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0003-agent-core-is-a-library.md)
+- [ADR 4: Settings, logging and tracing stack](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0004-settings-logging-and-tracing.md)
+- [ADR 5: LLM gateway with provider fallback](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0005-llm-gateway.md)
+- [ADR 6: Response cache, cost estimates and Langfuse generations](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0006-llm-cache-cost-and-generations.md)
+- [ADR 7: Publish to PyPI as agent-avenger-core](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0007-publish-to-pypi.md)
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Dawoodikram482/agent-core/blob/main/LICENSE)

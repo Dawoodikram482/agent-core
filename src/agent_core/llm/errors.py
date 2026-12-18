@@ -47,24 +47,39 @@ class OutputTruncatedError(LLMError):
 
 @dataclass(frozen=True)
 class ProviderFailure:
-    """Why one provider could not answer, for :class:`AllProvidersFailedError`."""
+    """Why one pool entry could not answer, for :class:`AllProvidersFailedError`.
+
+    Attributes:
+        provider: The entry, as ``provider:model`` (or just the provider).
+        reason: What happened.
+        attempts: Requests made; 0 when it was skipped while cooling down.
+        retry_after_s: For a rate limit: seconds until it may answer again.
+    """
 
     provider: str
     reason: str
     attempts: int
+    retry_after_s: float | None = None
 
     def __str__(self) -> str:
         plural = "attempt" if self.attempts == 1 else "attempts"
-        return f"{self.provider}: {self.reason} ({self.attempts} {plural})"
+        wait = f", retry in {self.retry_after_s:.1f} s" if self.retry_after_s is not None else ""
+        return f"{self.provider}: {self.reason} ({self.attempts} {plural}{wait})"
 
 
 class AllProvidersFailedError(LLMError):
-    """Every provider was rate limited or kept failing. Lists what happened at each."""
+    """Every pool entry was rate limited or kept failing. Lists what happened at each."""
 
     def __init__(self, failures: list[ProviderFailure]) -> None:
         self.failures = failures
         details = "\n".join(f"  - {failure}" for failure in failures)
         super().__init__(f"All LLM providers failed:\n{details}")
+
+    @property
+    def retry_after_s(self) -> float | None:
+        """Seconds until the first rate-limited entry may answer again; None if none said."""
+        waits = [f.retry_after_s for f in self.failures if f.retry_after_s is not None]
+        return min(waits) if waits else None
 
 
 class InvalidJSONResponseError(LLMError):

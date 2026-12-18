@@ -33,7 +33,7 @@ uv add "agent-avenger-core[langfuse]"
 uv add "agent-avenger-core[http]"
 ```
 
-Each release is also a Git tag (`v0.5.0`) with the wheel attached to its
+Each release is also a Git tag (`v0.6.0`) with the wheel attached to its
 [GitHub release](https://github.com/Dawoodikram482/agent-core/releases).
 
 ## Use it
@@ -114,12 +114,37 @@ How failures are handled:
 
 | What happens | What the gateway does |
 | --- | --- |
-| HTTP 429 (rate limited) | Tries the next provider straight away |
+| HTTP 429 (rate limited) | Tries the next pool entry straight away, and skips the limited one until its limit resets (see below) |
 | Timeout, connection error, HTTP 5xx, malformed reply | Retries with exponential backoff and jitter (`LLM_MAX_ATTEMPTS`), then the next provider |
 | Other HTTP 4xx (bad request, bad key, unknown model) | Raises `LLMRequestError`: no retry, no fallback |
 | Empty answer cut off by `max_tokens` (a reasoning model spent the limit thinking) | Raises `OutputTruncatedError`: no retry, no fallback; raise `max_tokens` or leave it unset |
-| Every provider failed | Raises `AllProvidersFailedError`, listing what happened at each |
+| Every entry rate limited | Waits for the earliest reset, up to `LLM_RATE_LIMIT_MAX_WAIT_SECONDS` per call, then tries again |
+| Every entry failed | Raises `AllProvidersFailedError`, listing what happened at each, with `retry_after_s` when a limit resets later |
 | `chat_json` reply does not match the schema | Shows the model the errors and asks once more, then raises `InvalidJSONResponseError` |
+
+### Model pools and rate limits
+
+Free tiers limit each model separately: on Groq, each model has its own tokens per
+minute. An entry in `LLM_PROVIDERS` can name a model, so one provider can contribute
+several models to the pool:
+
+```bash
+LLM_PROVIDERS=groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,groq:qwen/qwen3.8-27b,gemini
+```
+
+Plain provider names (`groq,gemini`) still work and use `<PROVIDER>_MODEL`.
+
+- **A 429 starts a cooldown for that model only.** Its length comes from the provider:
+  the `retry-after` header, Groq's `x-ratelimit-reset-tokens` / `-requests`, or Gemini's
+  `retryDelay`. When a provider does not say, the gateway waits
+  `LLM_RATE_LIMIT_DEFAULT_COOLDOWN_SECONDS`. Cooling entries are skipped without a request,
+  across calls.
+- **When every entry is limited, the call waits** for the earliest reset (the time left,
+  not a fixed delay) and tries the rate-limited entries again. Entries that failed for
+  other reasons (timeouts, 5xx) are not retried in the same call. The total wait per call is
+  capped at `LLM_RATE_LIMIT_MAX_WAIT_SECONDS`; `0` never waits.
+- `gateway.pool` lists the entries and `gateway.cooling_down()` shows which are limited, and
+  for how long.
 
 ### Response cache, cost and traces
 
@@ -211,7 +236,7 @@ LLM gateway settings (`LLMSettings`):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LLM_PROVIDERS` | `groq,gemini` | Providers in fallback order: `groq`, `gemini`, `openrouter` |
+| `LLM_PROVIDERS` | `groq,gemini` | Pool entries in fallback order: `groq`, `gemini`, `openrouter`, or `provider:model` |
 | `GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` | (none) | A provider is used only when its key is set |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Model per provider; check the provider's console for current names |
 | `GEMINI_MODEL` | `gemini-flash-latest` | |
@@ -221,6 +246,8 @@ LLM gateway settings (`LLMSettings`):
 | `LLM_TIMEOUT_SECONDS` | `30` | Timeout per request |
 | `LLM_MAX_ATTEMPTS` | `3` | Requests per provider before falling back |
 | `LLM_BACKOFF_BASE_SECONDS` / `LLM_BACKOFF_MAX_SECONDS` | `0.5` / `8` | Backoff range between retries |
+| `LLM_RATE_LIMIT_MAX_WAIT_SECONDS` | `30` | Most a call waits in total when every entry is rate limited; `0` never waits |
+| `LLM_RATE_LIMIT_DEFAULT_COOLDOWN_SECONDS` | `10` | How long to skip a model after a 429 that does not say when to retry |
 | `LLM_CACHE` | `auto` | Response cache: `on`, `off`, or `auto` (on only in development) |
 | `LLM_CACHE_DIR` | `.cache/llm` | Where cached replies are stored |
 | `LLM_PRICES` | `{}` | JSON prices per million tokens, e.g. `{"gemini-2.5-flash": {"input": 0.3, "output": 2.5}}` |
@@ -311,6 +338,7 @@ docs/adr/                    architecture decision records
 - [ADR 6: Response cache, cost estimates and Langfuse generations](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0006-llm-cache-cost-and-generations.md)
 - [ADR 7: Publish to PyPI as agent-avenger-core](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0007-publish-to-pypi.md)
 - [ADR 8: The agent contract: an A2A-shaped card and a simple run API](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0008-agent-contract.md)
+- [ADR 9: Model pools and provider-timed rate-limit waits](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0009-model-pools-and-rate-limit-waits.md)
 
 ## License
 

@@ -56,13 +56,18 @@ def completion(
 
 
 class Sleeps:
-    """Fake asyncio.sleep that records the delays it was asked to wait."""
+    """Fake asyncio.sleep that records the delays and moves a fake clock forward."""
 
     def __init__(self) -> None:
         self.delays: list[float] = []
+        self.now = 1000.0
 
     async def __call__(self, seconds: float) -> None:
         self.delays.append(seconds)
+        self.now += seconds
+
+    def clock(self) -> float:
+        return self.now
 
 
 @pytest.fixture
@@ -74,7 +79,7 @@ def sleeps() -> Sleeps:
 async def make_gateway(sleeps: Sleeps) -> AsyncIterator[Callable[..., LLMGateway]]:
     clients: list[httpx.AsyncClient] = []
 
-    def factory(*providers: ProviderConfig, max_attempts: int = 3) -> LLMGateway:
+    def factory(*providers: ProviderConfig, max_attempts: int = 3, max_wait: float = 0.0) -> LLMGateway:
         client = httpx.AsyncClient()
         clients.append(client)
         return LLMGateway(
@@ -83,6 +88,9 @@ async def make_gateway(sleeps: Sleeps) -> AsyncIterator[Callable[..., LLMGateway
             client=client,
             sleep=sleeps,
             rand=lambda: 1.0,
+            rate_limit_max_wait_seconds=max_wait,
+            clock=sleeps.clock,
+            wallclock=lambda: 1_766_000_000.0,
         )
 
     yield factory
@@ -288,11 +296,12 @@ async def test_all_providers_failing_lists_each_failure(make_gateway: Callable[.
 
     failures = excinfo.value.failures
     assert [(f.provider, f.reason, f.attempts) for f in failures] == [
-        ("groq", "rate limited (HTTP 429)", 1),
-        ("gemini", "timed out", 3),
+        ("groq:groq-model", "rate limited (HTTP 429)", 1),
+        ("gemini:gemini-model", "timed out", 3),
     ]
-    assert "groq: rate limited (HTTP 429) (1 attempt)" in str(excinfo.value)
-    assert "gemini: timed out (3 attempts)" in str(excinfo.value)
+    assert "groq:groq-model: rate limited (HTTP 429) (1 attempt, retry in 10.0 s)" in str(excinfo.value)
+    assert "gemini:gemini-model: timed out (3 attempts)" in str(excinfo.value)
+    assert excinfo.value.retry_after_s == 10.0
 
 
 @pytest.mark.parametrize(

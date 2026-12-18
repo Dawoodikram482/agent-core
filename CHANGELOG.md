@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Model pools (PW-33): an `LLM_PROVIDERS` entry can be `provider:model`, so one provider
+  contributes several models, each with its own free-tier limit:
+  `groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b,gemini`. Plain names still work.
+- Rate-limit cooldowns: after a 429, that model is skipped until its limit resets, timed
+  from `retry-after`, Groq's `x-ratelimit-reset-*` headers or Gemini's `retryDelay`
+  (`LLM_RATE_LIMIT_DEFAULT_COOLDOWN_SECONDS` when the provider does not say).
+- When every entry is rate limited, a call waits for the earliest reset and tries again,
+  up to `LLM_RATE_LIMIT_MAX_WAIT_SECONDS` (30) in total.
+- `ProviderFailure.retry_after_s`, `AllProvidersFailedError.retry_after_s`,
+  `ProviderConfig.label`, `LLMGateway.pool` and `LLMGateway.cooling_down()`.
+- ADR 9.
+
+### Changed
+
+- Failures and gateway logs name entries as `provider:model` (`groq:openai/gpt-oss-120b`).
+- After a wait, entries that failed in the same call for other reasons (timeouts, 5xx)
+  are not retried.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

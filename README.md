@@ -28,9 +28,12 @@ uv add agent-avenger-core            # or: pip install agent-avenger-core
 
 # with Langfuse tracing support
 uv add "agent-avenger-core[langfuse]"
+
+# with the agent contract's FastAPI router (for agents that serve it)
+uv add "agent-avenger-core[http]"
 ```
 
-Each release is also a Git tag (`v0.4.0`) with the wheel attached to its
+Each release is also a Git tag (`v0.5.0`) with the wheel attached to its
 [GitHub release](https://github.com/Dawoodikram482/agent-core/releases).
 
 ## Use it
@@ -138,6 +141,58 @@ Each provider has a concurrency cap (`GROQ_MAX_CONCURRENCY` and so on), so a bur
 stays within its free tier. Check your keys and model names against the real providers with
 `uv run python examples/smoke.py` (uses a few hundred tokens).
 
+## Agent contract
+
+Every Agent Avenger agent serves the same two endpoints, so a supervisor can discover any
+sub-agent and call it the same way:
+
+```text
+GET  /.well-known/agent-card.json   AgentCard: name, version, skills, where to call it
+POST /v1/run                        RunRequest -> RunResult
+```
+
+An agent implements the `Agent` protocol (a `card()` and an async `run()`) and mounts the
+router:
+
+```python
+from agent_core.contract import AgentCard, AgentSkill, RunRequest, RunResult
+from agent_core.contract.http import contract_router  # needs the http extra
+
+
+class Echo:
+    def card(self) -> AgentCard:
+        skill = AgentSkill(id="echo", name="Echo", description="Repeats the input.")
+        return AgentCard(name="echo", description="Echoes.", version="1.0.0", skills=[skill])
+
+    async def run(self, request: RunRequest) -> RunResult:
+        return RunResult.completed(request, request.input)
+
+
+app.include_router(contract_router(Echo()))
+```
+
+A caller uses `AgentClient`:
+
+```python
+from agent_core.contract import AgentClient, RunRequest
+
+async with AgentClient("http://127.0.0.1:8000") as agent:
+    card = await agent.card()
+    result = await agent.run(RunRequest(skill="echo", input="hello"))
+```
+
+- **The card follows A2A's Agent Card** (camelCase JSON at the A2A well-known path), so
+  A2A-aware tools and registries can read it. **The run API is this project's own**: one
+  synchronous JSON call, named on the card as `protocolBinding: "AGENT-AVENGER-RUN"` rather
+  than claiming A2A transport. ADR 8 explains why.
+- **Every `/v1/run` answer is a `RunResult`**, failures included: `status`, `output`,
+  `data`, and `error` (`code`, `message`, `retryable`). The HTTP status mirrors it: 200
+  completed, 404 unknown skill, 422 a failure the agent reported, 503 retryable, 500 crash.
+  Crash details are logged, never returned.
+- **The request id is the correlation id** for the run, so its logs and traces carry it;
+  `parent_request_id` links a sub-agent's run to the supervisor's.
+- `execute(agent, request)` runs the same checks in one process, without HTTP.
+
 ## Configuration
 
 Every service built on agent-core reads these. Copy `.env.example` to `.env` for local runs.
@@ -190,6 +245,13 @@ Environment variables win over `.env`. Names are case-insensitive.
 | `LLMGateway.from_settings(settings)` | Gateway over the configured providers (use with `async with`) |
 | `LLMGateway.chat(messages, ...)` | One chat call with fallback; returns `ChatResult` |
 | `LLMGateway.chat_json(messages, Model, ...)` | Validated structured reply; returns `JsonChatResult` |
+| `contract.Agent` | Protocol every agent implements: `card()` and async `run(RunRequest)` |
+| `contract.AgentCard`, `AgentSkill` | The discovery document (A2A Agent Card shape) |
+| `contract.RunRequest`, `RunResult`, `RunError` | The run API's request and result |
+| `contract.AgentError(code, message, retryable=...)` | Raise from `run` to fail with a named reason |
+| `contract.execute(agent, request)` | Run in one process; returns `(RunResult, http_status)` |
+| `contract.http.contract_router(agent, public_url=None)` | FastAPI router for the two endpoints (`http` extra) |
+| `contract.AgentClient(base_url)` | Call an agent over HTTP: `card()`, `run(request)` |
 
 ## Development
 
@@ -219,6 +281,12 @@ src/agent_core/
     ├── logging.py           configure_logging, get_logger, secret masking
     ├── context.py           correlation IDs
     └── tracing.py           configure_tracing, Tracing
+├── contract/
+│   ├── models.py            AgentCard, AgentSkill, RunRequest, RunResult, RunError
+│   ├── agent.py             Agent protocol, AgentError
+│   ├── runner.py            execute(): skill check, correlation id, timing, errors
+│   ├── http.py              contract_router (FastAPI, http extra)
+│   └── client.py            AgentClient
 └── llm/
     ├── gateway.py           LLMGateway, RetryPolicy: fallback, retries, chat_json
     ├── settings.py          LLMSettings, ProviderConfig
@@ -242,6 +310,7 @@ docs/adr/                    architecture decision records
 - [ADR 5: LLM gateway with provider fallback](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0005-llm-gateway.md)
 - [ADR 6: Response cache, cost estimates and Langfuse generations](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0006-llm-cache-cost-and-generations.md)
 - [ADR 7: Publish to PyPI as agent-avenger-core](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0007-publish-to-pypi.md)
+- [ADR 8: The agent contract: an A2A-shaped card and a simple run API](https://github.com/Dawoodikram482/agent-core/blob/main/docs/adr/0008-agent-contract.md)
 
 ## License
 

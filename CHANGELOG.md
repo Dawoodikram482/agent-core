@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- The agent contract (PW-22), `agent_core.contract`: every agent serves an `AgentCard`
+  (A2A Agent Card shape, at `/.well-known/agent-card.json`) and a run API
+  (`POST /v1/run`, `RunRequest` -> `RunResult`), so a supervisor can discover and call any
+  sub-agent the same way.
+  - `Agent` protocol, `AgentError`, and `execute()` for in-process runs: skill check, the
+    request id as correlation id, timing, and failures as results with stable codes.
+  - `contract.http.contract_router`: the FastAPI router, in the new `http` extra.
+  - `AgentClient`: discover and run an agent over HTTP.
+- ADR 8.
+
 ## [0.4.0] - 2026-12-16
 
 ### Changed

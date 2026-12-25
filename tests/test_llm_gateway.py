@@ -469,3 +469,82 @@ async def test_unusual_error_bodies_are_still_reported(make_gateway: Callable[..
 
     with pytest.raises(LLMRequestError, match="context too long"):
         await make_gateway().chat(QUESTION)
+
+
+def failed_generation(code: str, message: str) -> httpx.Response:
+    """Groq's 400 for a reply it refused, e.g. gpt-oss calling a tool nobody offered."""
+    error = {"message": message, "type": "invalid_request_error", "code": code, "failed_generation": "{...}"}
+    return httpx.Response(400, json={"error": error})
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("tool_use_failed", "Tool choice is none, but model called a tool"),
+        ("json_validate_failed", "Failed to generate JSON. Please adjust your prompt."),
+    ],
+)
+@respx.mock
+async def test_a_rejected_reply_falls_back_without_retrying(
+    make_gateway: Callable[..., LLMGateway], sleeps: Sleeps, code: str, message: str
+) -> None:
+    groq = respx.post(GROQ_URL).mock(return_value=failed_generation(code, message))
+    gemini = respx.post(GEMINI_URL).mock(return_value=completion("from gemini"))
+
+    result = await make_gateway().chat(QUESTION)
+
+    assert result.provider == "gemini"
+    assert groq.call_count == 1, "the same model tends to fail the same way"
+    assert gemini.call_count == 1
+    assert sleeps.delays == []
+
+
+@respx.mock
+async def test_rejected_replies_everywhere_are_listed(make_gateway: Callable[..., LLMGateway]) -> None:
+    respx.post(GROQ_URL).mock(
+        return_value=failed_generation("tool_use_failed", "Tool choice is none, but model called a tool")
+    )
+    respx.post(GEMINI_URL).mock(
+        return_value=failed_generation("json_validate_failed", "Failed to generate JSON")
+    )
+
+    with pytest.raises(AllProvidersFailedError) as excinfo:
+        await make_gateway().chat(QUESTION)
+
+    reasons = [(f.provider, f.reason, f.attempts) for f in excinfo.value.failures]
+    assert reasons == [
+        (
+            "groq:groq-model",
+            "reply rejected by the provider: Tool choice is none, but model called a tool",
+            1,
+        ),
+        ("gemini:gemini-model", "reply rejected by the provider: Failed to generate JSON", 1),
+    ]
+    assert excinfo.value.retry_after_s is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error": {"message": "context too long", "code": "context_length_exceeded"}},
+        {"error": "plain string"},
+        ["not", "a", "dict"],
+    ],
+)
+@respx.mock
+async def test_other_400s_still_raise_at_once(make_gateway: Callable[..., LLMGateway], body: object) -> None:
+    respx.post(GROQ_URL).mock(return_value=httpx.Response(400, json=body))
+    gemini = respx.post(GEMINI_URL).mock(return_value=completion("should not be used"))
+
+    with pytest.raises(LLMRequestError):
+        await make_gateway().chat(QUESTION)
+
+    assert gemini.call_count == 0
+
+
+@respx.mock
+async def test_a_400_without_json_is_a_request_error(make_gateway: Callable[..., LLMGateway]) -> None:
+    respx.post(GROQ_URL).mock(return_value=httpx.Response(400, text="Bad Request"))
+
+    with pytest.raises(LLMRequestError, match="Bad Request"):
+        await make_gateway().chat(QUESTION)

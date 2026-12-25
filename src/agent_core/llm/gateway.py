@@ -11,11 +11,15 @@ How a call is routed:
 3. Timeouts, connection errors, 5xx responses and malformed replies are retried with
    exponential backoff and full jitter, up to ``max_attempts`` per provider, then the
    gateway falls back to the next provider.
-4. Any other 4xx (bad request, bad key, unknown model) raises :class:`LLMRequestError`
+4. A 400 that rejects what the *model* generated, not what we sent (Groq's
+   ``tool_use_failed`` and ``json_validate_failed``: a tool call nobody offered, JSON that
+   does not parse), moves on to the next entry straight away. Another model is the best
+   next try; the same model at the same temperature tends to fail the same way.
+5. Any other 4xx (bad request, bad key, unknown model) raises :class:`LLMRequestError`
    straight away: retrying or falling back would only hide the mistake.
-5. An empty answer cut off by ``max_tokens`` (a reasoning model that spent the whole
+6. An empty answer cut off by ``max_tokens`` (a reasoning model that spent the whole
    limit thinking) raises :class:`OutputTruncatedError` straight away, for the same reason.
-6. If no provider answers, :class:`AllProvidersFailedError` lists what happened at each.
+7. If no provider answers, :class:`AllProvidersFailedError` lists what happened at each.
 
 Each provider has its own concurrency cap, shared by its models, so a burst of calls
 cannot exceed what its free tier tolerates.
@@ -99,6 +103,18 @@ class _RetryableError(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(reason)
+
+
+class _FailedGenerationError(Exception):
+    """The provider refused the model's own output (internal); try the next entry."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+FAILED_GENERATION_CODES = frozenset({"tool_use_failed", "json_validate_failed"})
+"""Error codes for a 400 caused by what the model generated, not by the request (Groq)."""
 
 
 class _RateLimitedError(Exception):
@@ -301,6 +317,9 @@ class LLMGateway:
                         retry_after = self._cool_down(provider, exc.retry_after)
                         reason = "rate limited (HTTP 429)"
                         break
+                    except _FailedGenerationError as exc:
+                        reason = exc.reason
+                        break
                     except _RetryableError as exc:
                         reason = exc.reason
                         log.warning(
@@ -460,6 +479,10 @@ class LLMGateway:
             raise _RateLimitedError(retry_after_seconds(response, self._wallclock()))
         if status >= 500:
             raise _RetryableError(f"server error (HTTP {status})")
+        if status == 400 and _is_failed_generation(response):
+            reason = f"reply rejected by the provider: {_error_detail(response)}"
+            log.warning("llm reply rejected", provider=provider.label, reason=reason)
+            raise _FailedGenerationError(reason)
         if status >= 400:
             error = LLMRequestError(provider.name, status, _error_detail(response))
             log.error("llm request rejected", provider=provider.name, status=status, detail=error.detail)
@@ -575,6 +598,18 @@ def _summarise(error: ValidationError, limit: int = 5) -> str:
         location = ".".join(str(part) for part in item["loc"]) or "(root)"
         lines.append(f"- {location}: {item['msg']}")
     return "\n".join(lines)
+
+
+def _is_failed_generation(response: httpx.Response) -> bool:
+    """True if a 400 is about the model's output (a ``failed_generation``), not our request."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return False
+    return error.get("code") in FAILED_GENERATION_CODES or "failed_generation" in error
 
 
 def _error_detail(response: httpx.Response) -> str:

@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-25
+
+### Fixed
+
+- A 400 that rejects what the model generated, not what was sent, now falls back to the
+  next model instead of failing the call. Groq answers this way when a model calls a tool
+  nobody offered (`tool_use_failed`, seen with `openai/gpt-oss-20b` in JSON mode: "Tool
+  choice is none, but model called a tool") or writes JSON that does not parse
+  (`json_validate_failed`). Before, one such reply ended the whole call with
+  `LLMRequestError`, even with other models in the pool. The same model is not retried: at
+  the same temperature it tends to fail the same way. Other 400s still raise at once.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

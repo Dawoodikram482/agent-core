@@ -116,6 +116,7 @@ How failures are handled:
 | --- | --- |
 | HTTP 429 (rate limited) | Tries the next pool entry straight away, and skips the limited one until its limit resets (see below) |
 | Timeout, connection error, HTTP 5xx, malformed reply | Retries with exponential backoff and jitter (`LLM_MAX_ATTEMPTS`), then the next provider |
+| HTTP 400 for the model's own output (Groq `tool_use_failed`, `json_validate_failed`) | Next model straight away, no retry of the same one |
 | Other HTTP 4xx (bad request, bad key, unknown model) | Raises `LLMRequestError`: no retry, no fallback |
 | Empty answer cut off by `max_tokens` (a reasoning model spent the limit thinking) | Raises `OutputTruncatedError`: no retry, no fallback; raise `max_tokens` or leave it unset |
 | Every entry rate limited | Waits for the earliest reset, up to `LLM_RATE_LIMIT_MAX_WAIT_SECONDS` per call, then tries again |

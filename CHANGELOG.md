@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-12-25
+
+### Fixed
+
+- A reply the provider refuses (`tool_use_failed`, `json_validate_failed`) is now retried
+  once on the same model, straight away, before falling back. 0.6.1 moved on at once on the
+  idea that the same model would fail the same way; in practice these failures come and go
+  (gpt-oss on Groq fails roughly one call in ten, even in strict structured-output mode), and
+  in the first real debrief run both gpt-oss models were refused once each while Gemini was
+  overloaded (503), so the whole call failed. With one retry each, a passing failure no
+  longer costs the model.
+
 ## [0.6.1] - 2026-12-25
 
 ### Fixed

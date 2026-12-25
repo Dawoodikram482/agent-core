@@ -1,6 +1,6 @@
 [project]
 name = "agent-avenger-core"
-version = "0.6.1"
+version = "0.6.2"
 description = "Shared foundation for every agent in the Agent Avenger Project: settings, logging, tracing, the LLM gateway and the agent contract."
 readme = "README.md"
 license = "MIT"

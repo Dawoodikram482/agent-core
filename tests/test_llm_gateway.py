@@ -485,18 +485,46 @@ def failed_generation(code: str, message: str) -> httpx.Response:
     ],
 )
 @respx.mock
-async def test_a_rejected_reply_falls_back_without_retrying(
+async def test_a_rejected_reply_is_retried_once_on_the_same_model(
     make_gateway: Callable[..., LLMGateway], sleeps: Sleeps, code: str, message: str
 ) -> None:
-    groq = respx.post(GROQ_URL).mock(return_value=failed_generation(code, message))
+    groq = respx.post(GROQ_URL).mock(side_effect=[failed_generation(code, message), completion("second try")])
+    gemini = respx.post(GEMINI_URL).mock(return_value=completion("unused"))
+
+    result = await make_gateway().chat(QUESTION)
+
+    assert (result.provider, result.text) == ("groq", "second try")
+    assert groq.call_count == 2
+    assert gemini.call_count == 0
+    assert sleeps.delays == [], "a refused reply is retried straight away"
+
+
+@respx.mock
+async def test_refused_twice_falls_back(make_gateway: Callable[..., LLMGateway], sleeps: Sleeps) -> None:
+    groq = respx.post(GROQ_URL).mock(
+        return_value=failed_generation("tool_use_failed", "Tool choice is none, but model called a tool")
+    )
     gemini = respx.post(GEMINI_URL).mock(return_value=completion("from gemini"))
 
     result = await make_gateway().chat(QUESTION)
 
     assert result.provider == "gemini"
-    assert groq.call_count == 1, "the same model tends to fail the same way"
+    assert groq.call_count == 2, "one retry, not the full retry budget"
     assert gemini.call_count == 1
     assert sleeps.delays == []
+
+
+@respx.mock
+async def test_no_retries_configured_means_no_retry_of_a_refused_reply(
+    make_gateway: Callable[..., LLMGateway],
+) -> None:
+    groq = respx.post(GROQ_URL).mock(return_value=failed_generation("json_validate_failed", "Failed"))
+    respx.post(GEMINI_URL).mock(return_value=completion("from gemini"))
+
+    result = await make_gateway(max_attempts=1).chat(QUESTION)
+
+    assert result.provider == "gemini"
+    assert groq.call_count == 1
 
 
 @respx.mock
@@ -516,9 +544,9 @@ async def test_rejected_replies_everywhere_are_listed(make_gateway: Callable[...
         (
             "groq:groq-model",
             "reply rejected by the provider: Tool choice is none, but model called a tool",
-            1,
+            2,
         ),
-        ("gemini:gemini-model", "reply rejected by the provider: Failed to generate JSON", 1),
+        ("gemini:gemini-model", "reply rejected by the provider: Failed to generate JSON", 2),
     ]
     assert excinfo.value.retry_after_s is None
 

@@ -13,8 +13,9 @@ How a call is routed:
    gateway falls back to the next provider.
 4. A 400 that rejects what the *model* generated, not what we sent (Groq's
    ``tool_use_failed`` and ``json_validate_failed``: a tool call nobody offered, JSON that
-   does not parse), moves on to the next entry straight away. Another model is the best
-   next try; the same model at the same temperature tends to fail the same way.
+   does not parse) is retried once on the same entry, straight away, then the gateway
+   moves on. These failures come and go (gpt-oss on Groq fails roughly one call in ten,
+   even with strict structured outputs), so a second try usually works.
 5. Any other 4xx (bad request, bad key, unknown model) raises :class:`LLMRequestError`
    straight away: retrying or falling back would only hide the mistake.
 6. An empty answer cut off by ``max_tokens`` (a reasoning model that spent the whole
@@ -115,6 +116,9 @@ class _FailedGenerationError(Exception):
 
 FAILED_GENERATION_CODES = frozenset({"tool_use_failed", "json_validate_failed"})
 """Error codes for a 400 caused by what the model generated, not by the request (Groq)."""
+
+FAILED_GENERATION_TRIES = 2
+"""Tries per entry for a refused reply: one retry, since these failures are intermittent."""
 
 
 class _RateLimitedError(Exception):
@@ -319,6 +323,8 @@ class LLMGateway:
                         break
                     except _FailedGenerationError as exc:
                         reason = exc.reason
+                        if attempts < min(FAILED_GENERATION_TRIES, self._retry.max_attempts):
+                            continue
                         break
                     except _RetryableError as exc:
                         reason = exc.reason

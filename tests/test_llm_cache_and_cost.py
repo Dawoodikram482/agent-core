@@ -263,6 +263,20 @@ async def test_content_can_be_left_out_of_traces(gateway: Callable[..., LLMGatew
 
 
 @respx.mock
+async def test_prompt_cache_hits_reach_langfuse(gateway: Callable[..., LLMGateway]) -> None:
+    usage = {"prompt_tokens": 1_000, "completion_tokens": 500, "total_tokens": 1_500}
+    with_cache = {**usage, "prompt_tokens_details": {"cached_tokens": 900}}
+    respx.post(GROQ_URL).mock(return_value=completion("Norris", usage=with_cache))  # type: ignore[arg-type]
+    langfuse = FakeLangfuse()
+    recorder = LangfuseRecorder(Tracing(enabled=True, client=langfuse))  # type: ignore[arg-type]
+
+    result = await gateway(recorder=recorder).chat(QUESTION)
+
+    assert result.usage.cached_prompt_tokens == 900
+    assert langfuse.generations[0]["usage_details"]["input_cached_tokens"] == 900
+
+
+@respx.mock
 async def test_a_tracing_failure_never_breaks_the_call(
     gateway: Callable[..., LLMGateway], capture: LogCapture
 ) -> None:
@@ -333,3 +347,21 @@ async def test_from_settings_wires_cache_prices_and_tracing(tmp_path: Path) -> N
     assert first.cost_usd == pytest.approx(0.001)
     assert second.cached
     assert len(langfuse.generations) == 2
+
+
+def test_cached_prompt_tokens_come_from_the_usage_details() -> None:
+    usage = TokenUsage.model_validate(
+        {
+            "prompt_tokens": 2_000,
+            "completion_tokens": 50,
+            "total_tokens": 2_050,
+            "prompt_tokens_details": {"cached_tokens": 1_800},
+        }
+    )
+    assert (usage.cached_prompt_tokens, usage.uncached_prompt_tokens) == (1_800, 200)
+    assert TokenUsage.model_validate({"prompt_tokens": 10}).cached_prompt_tokens == 0
+    assert (
+        TokenUsage.model_validate({"prompt_tokens": 10, "prompt_tokens_details": None}).cached_prompt_tokens
+        == 0
+    )
+    assert TokenUsage(prompt_tokens=5, cached_prompt_tokens=9).uncached_prompt_tokens == 0

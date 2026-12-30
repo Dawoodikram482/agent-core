@@ -1,9 +1,9 @@
 """Request and response types for the LLM gateway."""
 
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Role = Literal["system", "user", "assistant"]
 
@@ -26,13 +26,35 @@ def to_messages(messages: MessagesInput) -> list[ChatMessage]:
 
 
 class TokenUsage(BaseModel):
-    """Tokens used by one call, as reported by the provider (zero when not reported)."""
+    """Tokens used by one call, as reported by the provider (zero when not reported).
+
+    ``cached_prompt_tokens`` is the part of ``prompt_tokens`` the provider served from its
+    prompt cache (OpenAI-compatible ``usage.prompt_tokens_details.cached_tokens``). Groq
+    does not count those tokens against its rate limits, so they show how far the free
+    daily quota really goes.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
+    cached_prompt_tokens: int = Field(default=0, ge=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _cached_from_details(cls, data: Any) -> Any:  # noqa: ANN401 - the provider's usage object
+        if isinstance(data, dict) and "cached_prompt_tokens" not in data:
+            details = data.get("prompt_tokens_details")
+            cached = details.get("cached_tokens") if isinstance(details, dict) else None
+            if isinstance(cached, int) and cached >= 0:
+                return {**data, "cached_prompt_tokens": cached}
+        return data
+
+    @property
+    def uncached_prompt_tokens(self) -> int:
+        """Prompt tokens read afresh: what a provider that skips cached tokens counts."""
+        return max(self.prompt_tokens - self.cached_prompt_tokens, 0)
 
 
 class ChatResult(BaseModel):

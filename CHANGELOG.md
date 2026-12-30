@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-30
+
+### Added
+
+- `TokenUsage.cached_prompt_tokens` and `uncached_prompt_tokens`: the part of a call's
+  prompt the provider served from its prompt cache (`usage.prompt_tokens_details.cached_tokens`).
+  Groq does not count cached tokens against its rate limits, so this shows how far the
+  free daily quota really goes. Langfuse generations get it as `input_cached_tokens`.
+- `Tracing.span(...)`: groups work into one trace (an agent run, an eval question). LLM
+  calls and nested spans made inside it are its children; `tags` and `session_id` apply to
+  the whole trace; `Span.score` attaches a score to it, `Span.url` links to it, and an
+  exception marks it as an error. With tracing off it does nothing.
+
 ## [0.6.2] - 2026-12-25
 
 ### Fixed

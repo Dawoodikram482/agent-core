@@ -81,6 +81,19 @@ agent_core.settings.SettingsError: Invalid settings for IngestSettings:
 
 Call `tracing.shutdown()` when the process exits so buffered traces are sent.
 
+Group work into one trace with `tracing.span(...)`: LLM calls and nested spans made inside
+it become its children, `tags` and `session_id` apply to the whole trace, and `score`
+attaches a score to it. With tracing off it does nothing, so there is no branching:
+
+```python
+with tracing.span("eval q01", as_type="agent", input=question, tags=["eval"], session_id=run_id) as span:
+    answer = await strategist.ask(question)  # its LLM calls land inside this trace
+    with tracing.span("get_results", as_type="tool", input=arguments) as tool:
+        tool.update(output=result)
+    span.score("correctness", 1.0)
+    print(span.url)  # a link to the trace, or None
+```
+
 ## LLM gateway
 
 `LLMGateway` sends OpenAI-compatible chat requests to the providers in `LLM_PROVIDERS`,
@@ -269,6 +282,7 @@ Environment variables win over `.env`. Names are case-insensitive.
 | `bind_correlation_id(id=None)` / `get_correlation_id()` | Set or read the current ID |
 | `configure_tracing(settings)` | Start Langfuse if configured; returns a `Tracing` handle |
 | `Tracing.flush()` / `Tracing.shutdown()` | Send buffered traces / stop tracing at exit |
+| `Tracing.span(name, as_type=, input=, metadata=, tags=, session_id=)` | A span grouping work into one trace; yields a `Span` (`update`, `score`, `trace_id`, `url`), a no-op when tracing is off |
 | `LLMSettings` | Agent settings plus LLM providers and retry policy |
 | `LLMGateway.from_settings(settings)` | Gateway over the configured providers (use with `async with`) |
 | `LLMGateway.chat(messages, ...)` | One chat call with fallback; returns `ChatResult` |
@@ -308,7 +322,7 @@ src/agent_core/
 └── observability/
     ├── logging.py           configure_logging, get_logger, secret masking
     ├── context.py           correlation IDs
-    └── tracing.py           configure_tracing, Tracing
+    └── tracing.py           configure_tracing, Tracing, Span
 ├── contract/
 │   ├── models.py            AgentCard, AgentSkill, RunRequest, RunResult, RunError
 │   ├── agent.py             Agent protocol, AgentError

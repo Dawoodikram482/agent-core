@@ -53,6 +53,11 @@ class LangfuseRecorder:
                 "input": result.usage.prompt_tokens,
                 "output": result.usage.completion_tokens,
                 "total": result.usage.total_tokens,
+                **(
+                    {"input_cached_tokens": result.usage.cached_prompt_tokens}
+                    if result.usage.cached_prompt_tokens
+                    else {}
+                ),
             },
             cost_details={"total": result.cost_usd},
             metadata={
